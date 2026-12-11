@@ -13,6 +13,12 @@ here instead of silently producing an invalid entry. The file is
 written atomically: a temp file in the same directory is fsynced and
 then renamed over the target, so a crash mid-write can never leave
 a half-written entry.txt behind.
+
+Permissions matter because the grader reads the output as a different
+user: the output directory is left world-readable and enterable (0755)
+and the finished entry.txt is left world-readable (0644). A temp file
+starts out private (0600), so its mode is opened up before the rename;
+renaming alone would carry the private mode over to the final file.
 """
 
 import os
@@ -27,6 +33,9 @@ LINE = (
 
 MIN_CHARS = 1
 MAX_CHARS = 199
+
+DIR_MODE = 0o755
+FILE_MODE = 0o644
 
 
 def output_dir() -> str:
@@ -46,8 +55,15 @@ def validate(line: str) -> None:
     line.encode("utf-8")  # raises on lone surrogates; the entry must be valid UTF-8
 
 
+def prepare_dir(directory: str) -> None:
+    os.makedirs(directory, mode=DIR_MODE, exist_ok=True)
+    # makedirs leaves an already-existing directory's mode alone, and the
+    # grader reads as another user, so enforce the mode explicitly.
+    os.chmod(directory, DIR_MODE)
+
+
 def write_entry(directory: str, line: str) -> str:
-    os.makedirs(directory, exist_ok=True)
+    prepare_dir(directory)
     target = os.path.join(directory, "entry.txt")
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".entry-", suffix=".tmp")
     try:
@@ -55,6 +71,9 @@ def write_entry(directory: str, line: str) -> str:
             f.write(line)
             f.flush()
             os.fsync(f.fileno())
+        # mkstemp creates the temp file 0600; open it up before the rename,
+        # otherwise the private mode follows the file to its final name.
+        os.chmod(tmp_path, FILE_MODE)
         os.replace(tmp_path, target)
     except BaseException:
         try:
